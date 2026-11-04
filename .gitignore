@@ -1,0 +1,27 @@
+# Environment and cache
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+*.venv/
+venv/
+ENV/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Large raw datasets (downloadable from source)
+*.json
+*.json.gz
+
+# Generated plot outputs
+output_plots/
+
+# Office documents and assignment specs
+*.docx
+project_requirements.txt
+
+# Phase reports (keep markdown reports out of code repo)
+Phase_1_Project_Report.md
+*.ipynb
