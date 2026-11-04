@@ -11,8 +11,7 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Large raw datasets (downloadable from source)
-*.json
+# Large archives (keep only Gift_Cards_5.json)
 *.json.gz
 
 # Generated plot outputs
