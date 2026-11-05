@@ -244,3 +244,20 @@ for p in ax.patches:
 save_fig("09_models_comparison_metrics.png")
 
 print(f"\nAll plots saved to ./{PLOTS_DIR}/")
+
+# -----------------------------------------------------------------------------
+# 6. LIVE DEMO
+# -----------------------------------------------------------------------------
+def test_review(text):
+    print(f"\nReview: \"{text}\"")
+    print(f"VADER   : {pred_vader(text)} ({sia.polarity_scores(str(text))['compound']:+.4f})")
+    print(f"TextBlob: {pred_textblob(text)} ({TextBlob(str(text)).sentiment.polarity:+.4f})")
+
+test_review("This gift card is amazing!")
+
+while True:
+    txt = input("\nEnter review to test (or Enter to quit): ").strip()
+    if not txt:
+        break
+    test_review(txt)
+
