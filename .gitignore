@@ -24,3 +24,5 @@ project_requirements.txt
 # Phase reports (keep markdown reports out of code repo)
 Phase_1_Project_Report.md
 *.ipynb
+
+/assets
