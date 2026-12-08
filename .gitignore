@@ -26,3 +26,5 @@ Phase_1_Project_Report.md
 *.ipynb
 
 /assets
+*.npy
+

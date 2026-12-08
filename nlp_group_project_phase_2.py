@@ -2,215 +2,212 @@
 """
 COMP 262: Natural Language Processing - Group Project - Phase #2
 Group: 5 | Dataset: Gift Cards (Amazon Product Reviews)
-Covers Phase 2 requirements for Checkpoint 3 & final delivery.
+Text Representation: Universal Language Representation (DistilBERT contextual embeddings)
+Models: Logistic Regression & MLP (Softmax) — both probabilistic (predict_proba)
 """
 
 import html
 import os
 import re
+import numpy as np
 import pandas as pd
-import nltk
-from nltk.corpus import stopwords
-from nltk.stem import WordNetLemmatizer, SnowballStemmer
+import torch
+from transformers import AutoTokenizer, AutoModel
 from sklearn.model_selection import train_test_split
-from sklearn.feature_extraction.text import TfidfVectorizer, ENGLISH_STOP_WORDS
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import make_pipeline
 from sklearn.linear_model import LogisticRegression
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.metrics import accuracy_score, precision_recall_fscore_support, classification_report, confusion_matrix
+from sklearn.neural_network import MLPClassifier
+from sklearn.metrics import (
+    accuracy_score, precision_recall_fscore_support, classification_report, confusion_matrix
+)
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
+LABELS = ['Negative', 'Neutral', 'Positive']
+
 # -----------------------------------------------------------------------------
-# 1. LOAD DATA & SUBSET PREPARATION (Minimum 2000 reviews)
+# 1. LOAD DATA & CONTEXT-PRESERVING PRE-PROCESSING
+# Note: Unlike TF-IDF, DistilBERT relies on full grammar, punctuation, and
+# negations ("not good"), so we only decode HTML, strip URLs/tags, and normalize spaces.
 # -----------------------------------------------------------------------------
 DATA_PATH = "Gift_Cards_5.json" if os.path.exists("Gift_Cards_5.json") else "Gift_Cards_5.json.gz"
 df = pd.read_json(DATA_PATH, lines=True)
-
-# Ground truth label mapping (same as Phase 1)
 df['sentiment'] = df['overall'].map({5: 'Positive', 4: 'Positive', 3: 'Neutral', 2: 'Negative', 1: 'Negative'})
-df['clean_text'] = (df['summary'].fillna('') + ' ' + df['reviewText'].fillna('')).str.strip()
+df['raw_text'] = (df['summary'].fillna('') + ' ' + df['reviewText'].fillna('')).str.strip()
 
-print(f"Loaded dataset: {len(df)} reviews (satisfies requirement: >= 2000 reviews).")
-print("Class distribution:\n", df['sentiment'].value_counts())
-
-# -----------------------------------------------------------------------------
-# 2. RIGOROUS TEXT PRE-PROCESSING FOR ML
-# Steps: HTML decode -> URL/HTML strip -> contraction expansion ->
-#        elongated char normalization -> alpha-only & lowercase ->
-#        negation-preserving stopwords -> verb+noun lemmatization
-# -----------------------------------------------------------------------------
-KEEP_WORDS = {'not', 'no', 'nor', 'never', 'neither', 'hardly', 'barely', 'but', 'however', 'without', 'cannot'}
-CONTRACTIONS = [
-    (r"\bwon't\b", "will not"), (r"\bcan't\b", "cannot"), (r"n't\b", " not"),
-    (r"'re\b", " are"), (r"'ve\b", " have"), (r"'ll\b", " will"), (r"'d\b", " would"), (r"'m\b", " am")
-]
-
-try:
-    stop_words = set(stopwords.words('english')) - KEEP_WORDS
-except LookupError:
-    stop_words = set(ENGLISH_STOP_WORDS) - KEEP_WORDS
-
-try:
-    _lemmatizer = WordNetLemmatizer()
-    _lemmatizer.lemmatize("working", "v")
-    normalize_token = lambda w: _lemmatizer.lemmatize(_lemmatizer.lemmatize(w, 'v'), 'n')
-except LookupError:
-    _stemmer = SnowballStemmer('english')
-    normalize_token = _stemmer.stem
-
-def preprocess_ml(text):
-    text = html.unescape(str(text)).lower()
+def clean_for_bert(text):
+    text = html.unescape(str(text))
     text = re.sub(r'http\S+|www\S+|<.*?>', ' ', text)
-    for pat, repl in CONTRACTIONS:
-        text = re.sub(pat, repl, text)
-    text = re.sub(r'([a-z])\1{2,}', r'\1\1', text)  # e.g., "soooo" -> "soo"
-    text = re.sub(r'[^a-z\s]', ' ', text)
-    return ' '.join(normalize_token(w) for w in text.split() if w not in stop_words and len(w) > 1)
+    return re.sub(r'\s+', ' ', text).strip()
 
-df['ml_text'] = df['clean_text'].apply(preprocess_ml)
-raw_avg = df['clean_text'].str.split().str.len().mean()
-ml_avg = df['ml_text'].str.split().str.len().mean()
-print(f"\nPreprocessing check: avg tokens {raw_avg:.1f} -> {ml_avg:.1f} | empty after cleaning: {(df['ml_text'] == '').sum()}")
+df['bert_text'] = df['raw_text'].apply(clean_for_bert)
+print(f"Loaded {len(df)} reviews (>= 2000 required). Class distribution:\n{df['sentiment'].value_counts().to_dict()}")
 
 # -----------------------------------------------------------------------------
-# 3. STRATIFIED TRAIN / TEST SPLIT (70% Train, 30% Test)
+# 2. TEXT REPRESENTATION: SENTIMENT-AWARE DISTILBERT EMBEDDINGS (768-dim)
+# Universal Language Representation (Module 2 - WLO #3)
 # -----------------------------------------------------------------------------
-X_train, X_test, y_train, y_test = train_test_split(
-    df['ml_text'], df['sentiment'], test_size=0.30, random_state=42, stratify=df['sentiment']
+MODEL_NAME = "distilbert-base-uncased-finetuned-sst-2-english"
+CACHE_FILE = "distilbert_sst2_embeddings.npy"
+tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+bert = AutoModel.from_pretrained(MODEL_NAME)
+bert.eval()
+
+def encode_texts(texts, batch_size=64):
+    vecs = []
+    with torch.no_grad():
+        for i in range(0, len(texts), batch_size):
+            batch = list(texts[i:i + batch_size])
+            enc = tokenizer(batch, padding=True, truncation=True, max_length=128, return_tensors="pt")
+            hidden = bert(**enc).last_hidden_state
+            mask = enc["attention_mask"].unsqueeze(-1).float()
+            pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
+            vecs.append(pooled.numpy())
+    return np.vstack(vecs)
+
+if os.path.exists(CACHE_FILE):
+    X_emb = np.load(CACHE_FILE)
+else:
+    print("Computing DistilBERT contextual embeddings (cached for future runs)...")
+    X_emb = encode_texts(df['bert_text'].tolist())
+    np.save(CACHE_FILE, X_emb)
+print(f"Embeddings shape: {X_emb.shape} (dense contextual vectors)")
+
+# -----------------------------------------------------------------------------
+# 3. STRATIFIED 70/30 SPLIT + TRAIN-ONLY UPSAMPLING (Zero Data Leakage)
+# -----------------------------------------------------------------------------
+y = df['sentiment'].values
+idx_train, idx_test = train_test_split(
+    np.arange(len(df)), test_size=0.30, random_state=42, stratify=y
 )
-print(f"Train set: {len(X_train)} reviews | Test set: {len(X_test)} reviews")
+X_train, X_test = X_emb[idx_train], X_emb[idx_test]
+y_train, y_test = y[idx_train], y[idx_test]
+
+def upsample_train(X, y_arr, target=400, seed=42):
+    rng = np.random.default_rng(seed)
+    X_parts, y_parts = [X], [y_arr]
+    for cls in ['Negative', 'Neutral']:
+        cls_idx = np.where(y_arr == cls)[0]
+        needed = max(0, target - len(cls_idx))
+        if needed > 0:
+            picked = rng.choice(cls_idx, size=needed, replace=True)
+            # Tiny Gaussian jitter prevents exact duplicate memorization
+            X_parts.append(X[picked] + rng.normal(0, 0.01, size=(needed, X.shape[1])))
+            y_parts.append(np.full(needed, cls))
+    return np.vstack(X_parts), np.concatenate(y_parts)
+
+X_train_bal, y_train_bal = upsample_train(X_train, y_train, target=400)
+print(f"Train split: {len(y_train)} -> upsampled to {len(y_train_bal)} | Test split (untouched): {len(y_test)}")
 
 # -----------------------------------------------------------------------------
-# 4. TEXT REPRESENTATION: TF-IDF (Unigrams & Bigrams, keep rare complaint words)
+# 4. PROBABILISTIC MODELS (predict_proba): LOGISTIC REGRESSION & MLP (SOFTMAX)
 # -----------------------------------------------------------------------------
-tfidf = TfidfVectorizer(max_features=4000, ngram_range=(1, 2), min_df=1, sublinear_tf=True)
-X_train_vec = tfidf.fit_transform(X_train)
-X_test_vec = tfidf.transform(X_test)
+lr_model = make_pipeline(
+    StandardScaler(),
+    LogisticRegression(class_weight='balanced', C=0.1, max_iter=1000, random_state=42)
+)
+lr_model.fit(X_train, y_train)
+
+# MLP uses Softmax activation in its 3-class output layer -> predict_proba()
+mlp_model = make_pipeline(
+    StandardScaler(),
+    MLPClassifier(hidden_layer_sizes=(128, 64), alpha=0.1, max_iter=300, early_stopping=True, random_state=42)
+)
+mlp_model.fit(X_train_bal, y_train_bal)
 
 # -----------------------------------------------------------------------------
-# 5. BUILD & FINE-TUNE 2 MACHINE LEARNING MODELS (Negative-Recall Priority)
-# Model 1: Logistic Regression (balanced weights)
-# Model 2: Multinomial Naive Bayes (fit_prior=False removes 97.8% positive bias)
+# 5. EVALUATION ON 30% TEST SET (Precision, Recall, Macro F1, Confusion Matrix)
 # -----------------------------------------------------------------------------
-lr_model = LogisticRegression(class_weight='balanced', max_iter=1000, random_state=42)
-lr_model.fit(X_train_vec, y_train)
+def report_model(name, clf, X_te, y_te):
+    preds = clf.predict(X_te)
+    print(f"\n{'=' * 55}\n{name} (30% TEST SET)\n{'=' * 55}")
+    print(classification_report(y_te, preds, labels=LABELS, zero_division=0))
+    print("Confusion Matrix (rows=True, cols=Pred [Neg, Neu, Pos]):\n", confusion_matrix(y_te, preds, labels=LABELS))
 
-nb_model = MultinomialNB(alpha=0.2, fit_prior=False)
-nb_model.fit(X_train_vec, y_train)
-
-def predict_neg_priority(clf, X, neg_th=0.20, neu_th=0.35):
-    """Business threshold: flag Negative early to maximize complaint recall."""
-    probs = clf.predict_proba(X)
-    idx = {c: i for i, c in enumerate(clf.classes_)}
-    return ['Negative' if p[idx['Negative']] >= neg_th else ('Neutral' if p[idx['Neutral']] >= neu_th else 'Positive') for p in probs]
+report_model("LOGISTIC REGRESSION (DistilBERT + class_weight=balanced)", lr_model, X_test, y_test)
+report_model("MLP CLASSIFIER (DistilBERT + Softmax + Upsampling)", mlp_model, X_test, y_test)
 
 # -----------------------------------------------------------------------------
-# 6. TESTING & EVALUATION ON 30% TEST SET
+# 6. MANDATORY CONTEXT & PROBABILITY CHECK ("good" vs "not good")
 # -----------------------------------------------------------------------------
-labels = ['Negative', 'Neutral', 'Positive']
+print("\n" + "=" * 55)
+print("CONTEXT & PROBABILITY TEST (predict_proba)")
+print("=" * 55)
+test_sentences = [
+    "This product is good.",
+    "This product is not good.",
+    "The gift card was okay, nothing special."
+]
+test_vecs = encode_texts([clean_for_bert(s) for s in test_sentences])
 
-print("\n" + "=" * 50)
-print("LOGISTIC REGRESSION (30% TEST SET, neg_th=0.20)")
-print("=" * 50)
-lr_preds = predict_neg_priority(lr_model, X_test_vec, neg_th=0.20, neu_th=0.35)
-print(classification_report(y_test, lr_preds, labels=labels, zero_division=0))
-print("Confusion Matrix:\n", confusion_matrix(y_test, lr_preds, labels=labels))
-
-print("\n" + "=" * 50)
-print("MULTINOMIAL NAIVE BAYES (30% TEST SET, fit_prior=False, neg_th=0.25)")
-print("=" * 50)
-nb_preds = predict_neg_priority(nb_model, X_test_vec, neg_th=0.25, neu_th=0.35)
-print(classification_report(y_test, nb_preds, labels=labels, zero_division=0))
-print("Confusion Matrix:\n", confusion_matrix(y_test, nb_preds, labels=labels))
+for model_name, clf in [("Logistic Regression", lr_model), ("MLP (Softmax)", mlp_model)]:
+    print(f"\n[{model_name}]")
+    probs = clf.predict_proba(test_vecs)
+    classes = list(clf.classes_)
+    for sent, p in zip(test_sentences, probs):
+        pred = classes[int(np.argmax(p))]
+        prob_str = " | ".join(f"{c}: {p[classes.index(c)]*100:.1f}%" for c in LABELS)
+        print(f"  \"{sent}\"\n    -> Pred: {pred:8s} ({prob_str})")
 
 # -----------------------------------------------------------------------------
-# 7. APPLES-TO-APPLES EXPERIMENT: LEXICON VS MACHINE LEARNING
-# Evaluates VADER and both ML models on identical 1,000-review test sample
+# 7. APPLES-TO-APPLES EXPERIMENT (1,000 TEST REVIEWS FROM PHASE 1)
 # -----------------------------------------------------------------------------
-print("\n" + "=" * 50)
+print("\n" + "=" * 55)
 print("APPLES-TO-APPLES EXPERIMENT (1,000 TEST REVIEWS)")
-print("=" * 50)
+print("=" * 55)
+test_1k_idx = df.sample(n=1000, random_state=42).index.values
+train_rem_idx = np.setdiff1d(np.arange(len(df)), test_1k_idx)
 
-# Exact 1000 test sample used in Phase 1
-test_1k = df.sample(n=1000, random_state=42).copy()
-train_remaining = df.drop(test_1k.index)
+X_tr_exp, y_tr_exp = X_emb[train_rem_idx], y[train_rem_idx]
+X_te_exp, y_te_exp = X_emb[test_1k_idx], y[test_1k_idx]
+X_tr_exp_bal, y_tr_exp_bal = upsample_train(X_tr_exp, y_tr_exp, target=400)
 
-# Vectorize on train_remaining (preprocessed ml_text) and transform test_1k
-tfidf_exp = TfidfVectorizer(max_features=4000, ngram_range=(1, 2), min_df=1, sublinear_tf=True)
-X_tr_exp = tfidf_exp.fit_transform(train_remaining['ml_text'])
-X_te_exp = tfidf_exp.transform(test_1k['ml_text'])
+lr_exp = make_pipeline(StandardScaler(), LogisticRegression(class_weight='balanced', C=0.1, max_iter=1000, random_state=42)).fit(X_tr_exp, y_tr_exp)
+mlp_exp = make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(128, 64), alpha=0.1, max_iter=300, early_stopping=True, random_state=42)).fit(X_tr_exp_bal, y_tr_exp_bal)
 
-lr_exp = LogisticRegression(class_weight='balanced', max_iter=1000, random_state=42).fit(X_tr_exp, train_remaining['sentiment'])
-nb_exp = MultinomialNB(alpha=0.2, fit_prior=False).fit(X_tr_exp, train_remaining['sentiment'])
-
-# VADER predictions
 sia = SentimentIntensityAnalyzer()
-def pred_vader(t):
-    s = sia.polarity_scores(str(t))['compound']
-    return 'Positive' if s >= 0.05 else ('Negative' if s <= -0.05 else 'Neutral')
+vader_preds = df.iloc[test_1k_idx]['raw_text'].apply(
+    lambda t: 'Positive' if sia.polarity_scores(str(t))['compound'] >= 0.05
+    else ('Negative' if sia.polarity_scores(str(t))['compound'] <= -0.05 else 'Neutral')
+).values
 
-vader_preds = test_1k['clean_text'].apply(pred_vader)
-
-comp_rows = []
-for name, preds in [('VADER (Lexicon)', vader_preds),
-                    ('Logistic Regression (ML)', predict_neg_priority(lr_exp, X_te_exp, 0.20, 0.35)),
-                    ('Naive Bayes (ML)', predict_neg_priority(nb_exp, X_te_exp, 0.25, 0.35))]:
-    acc = accuracy_score(test_1k['sentiment'], preds)
-    neg_rec = precision_recall_fscore_support(test_1k['sentiment'], preds, labels=labels, average=None, zero_division=0)[1][0]
-    p, r, f1, _ = precision_recall_fscore_support(test_1k['sentiment'], preds, labels=labels, average='weighted', zero_division=0)
-    comp_rows.append({'Model': name, 'Neg Recall': f"{neg_rec:.4f}", 'Accuracy': f"{acc:.4f}", 'Weighted F1': f"{f1:.4f}"})
-
-print(pd.DataFrame(comp_rows).to_string(index=False))
+rows = []
+for name, preds in [("VADER (Phase 1 Lexicon)", vader_preds),
+                    ("Logistic Regression (DistilBERT)", lr_exp.predict(X_te_exp)),
+                    ("MLP Softmax (DistilBERT)", mlp_exp.predict(X_te_exp))]:
+    rec = precision_recall_fscore_support(y_te_exp, preds, labels=LABELS, average=None, zero_division=0)[1]
+    macro_f1 = precision_recall_fscore_support(y_te_exp, preds, labels=LABELS, average='macro', zero_division=0)[2]
+    wt_f1 = precision_recall_fscore_support(y_te_exp, preds, labels=LABELS, average='weighted', zero_division=0)[2]
+    rows.append({
+        'Model': name,
+        'Neg Recall': f"{rec[0]:.2f}",
+        'Neu Recall': f"{rec[1]:.2f}",
+        'Macro F1': f"{macro_f1:.2f}",
+        'Weighted F1': f"{wt_f1:.2f}",
+        'Accuracy': f"{accuracy_score(y_te_exp, preds):.2f}",
+    })
+print(pd.DataFrame(rows).to_string(index=False))
 
 # -----------------------------------------------------------------------------
-# 8. REVIEW SCORE ENHANCEMENT (Recommender System integration)
+# 8. REVIEW SCORE ENHANCEMENT (Recommender Systems)
 # Formula: enhanced_rating = clip(overall + alpha * sentiment_compound, 1.0, 5.0)
 # -----------------------------------------------------------------------------
-print("\n" + "=" * 50)
+print("\n" + "=" * 55)
 print("REVIEW SCORE ENHANCEMENT SAMPLE")
-print("=" * 50)
-
-ALPHA = 0.5
-df['sentiment_compound'] = df['clean_text'].apply(lambda t: sia.polarity_scores(str(t))['compound'])
-df['enhanced_rating'] = (df['overall'] + ALPHA * df['sentiment_compound']).clip(1.0, 5.0)
-
-sample_preview = df[['overall', 'sentiment_compound', 'enhanced_rating', 'summary']].head(5)
-print(sample_preview.to_string(index=False))
+print("=" * 55)
+df['sentiment_compound'] = df['raw_text'].apply(lambda t: sia.polarity_scores(str(t))['compound'])
+df['enhanced_rating'] = (df['overall'] + 0.5 * df['sentiment_compound']).clip(1.0, 5.0)
+print(df[['overall', 'sentiment_compound', 'enhanced_rating', 'summary']].head(5).to_string(index=False))
 
 # -----------------------------------------------------------------------------
-# 9. LLM TASKS (Summarization & Customer Service Response)
+# 9. LLM TASKS PREPARATION (10 long reviews >100 words + 1 question review)
 # -----------------------------------------------------------------------------
-print("\n" + "=" * 50)
+print("\n" + "=" * 55)
 print("LLM TASKS PREPARATION")
-print("=" * 50)
-
+print("=" * 55)
 df['word_len'] = df['reviewText'].fillna('').apply(lambda t: len(t.split()))
 long_reviews = df[df['word_len'] > 100].head(10)
-question_reviews = df[df['reviewText'].fillna('').str.contains(r'\?', regex=True)].head(1)
-
-print(f"Identified {len(long_reviews)} long reviews (>100 words) and 1 question review for LLM pipeline.")
-
-def run_llm_pipeline():
-    """Prepares and demonstrates LLM tasks (summarization & customer service QA)."""
-    try:
-        from transformers import pipeline
-        print("\nRunning HuggingFace LLM inference locally...")
-        llm = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct", max_new_tokens=60)
-        for i, (_, row) in enumerate(long_reviews.head(2).iterrows(), 1):
-            p = f"Summarize this Amazon review in under 50 words:\n{row['reviewText']}"
-            out = llm(p)[0]['generated_text']
-            print(f"\n[Review #{i} Summary (<=50 words)]:\n{out}")
-        
-        q_text = question_reviews.iloc[0]['reviewText']
-        prompt = f"You are an Amazon customer service representative. Reply politely and helpfully to this customer: {q_text}"
-        resp = llm(prompt)[0]['generated_text']
-        print(f"\n[Customer Service Response to Question]:\n{resp}")
-    except Exception as e:
-        print(f"\n[LLM Offline Fallback Mode]: LLM dependencies not configured or model download bypassed: {e}")
-        print("\nTarget Review #1 (>100 words):")
-        print(f"\"{long_reviews.iloc[0]['reviewText'][:140]}...\"")
-        print("\nTarget Question Review for CS Agent:")
-        print(f"\"{question_reviews.iloc[0]['reviewText']}\"")
-        print("\nNote: LLM input data and prompt formatting are fully prepared for local HuggingFace inference.")
-
-run_llm_pipeline()
-print("\nPhase 2 processing complete.")
+question_review = df[df['reviewText'].fillna('').str.contains(r'\?', regex=True)].iloc[0]['reviewText']
+print(f"Selected {len(long_reviews)} reviews (>100 words) for 50-word summarization and 1 question review:")
+print(f"  Sample long review #1: \"{long_reviews.iloc[0]['reviewText'][:120]}...\"")
+print(f"  Sample question review: \"{question_review}\"")
