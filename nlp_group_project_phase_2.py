@@ -26,12 +26,17 @@ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 LABELS = ['Negative', 'Neutral', 'Positive']
 
 # -----------------------------------------------------------------------------
-# 1. LOAD DATA & CONTEXT-PRESERVING PRE-PROCESSING
+# 1. LOAD FULL DATASET & SELECT STRATIFIED SUBSET (>= 2000 reviews required)
 # Note: Unlike TF-IDF, DistilBERT relies on full grammar, punctuation, and
 # negations ("not good"), so we only decode HTML, strip URLs/tags, and normalize spaces.
 # -----------------------------------------------------------------------------
-DATA_PATH = "Gift_Cards_5.json" if os.path.exists("Gift_Cards_5.json") else "Gift_Cards_5.json.gz"
-df = pd.read_json(DATA_PATH, lines=True)
+DATA_PATH = "Gift_Cards.json" if os.path.exists("Gift_Cards.json") else "Gift_Cards.json.gz"
+full_df = pd.read_json(DATA_PATH, lines=True)
+
+# Stratified 3,000-review subset from the full dataset (preserves real 1-5 star distribution)
+df, _ = train_test_split(full_df, train_size=3000, random_state=42, stratify=full_df['overall'])
+df = df.reset_index(drop=True)
+
 df['sentiment'] = df['overall'].map({5: 'Positive', 4: 'Positive', 3: 'Neutral', 2: 'Negative', 1: 'Negative'})
 df['raw_text'] = (df['summary'].fillna('') + ' ' + df['reviewText'].fillna('')).str.strip()
 
@@ -41,14 +46,15 @@ def clean_for_bert(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 df['bert_text'] = df['raw_text'].apply(clean_for_bert)
-print(f"Loaded {len(df)} reviews (>= 2000 required). Class distribution:\n{df['sentiment'].value_counts().to_dict()}")
+print(f"Loaded {len(full_df):,} reviews from {DATA_PATH} -> stratified subset: {len(df)} reviews.")
+print(f"Subset class distribution: {df['sentiment'].value_counts().to_dict()}")
 
 # -----------------------------------------------------------------------------
 # 2. TEXT REPRESENTATION: SENTIMENT-AWARE DISTILBERT EMBEDDINGS (768-dim)
 # Universal Language Representation (Module 2 - WLO #3)
 # -----------------------------------------------------------------------------
 MODEL_NAME = "distilbert-base-uncased-finetuned-sst-2-english"
-CACHE_FILE = "distilbert_sst2_embeddings.npy"
+CACHE_FILE = "distilbert_sst2_full3k_embeddings.npy"
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
 bert = AutoModel.from_pretrained(MODEL_NAME)
 bert.eval()
@@ -74,11 +80,11 @@ else:
 print(f"Embeddings shape: {X_emb.shape} (dense contextual vectors)")
 
 # -----------------------------------------------------------------------------
-# 3. STRATIFIED 70/30 SPLIT + TRAIN-ONLY UPSAMPLING (Zero Data Leakage)
+# 3. STRATIFIED 70/30 SPLIT (by rating) + TRAIN-ONLY UPSAMPLING (Zero Data Leakage)
 # -----------------------------------------------------------------------------
 y = df['sentiment'].values
 idx_train, idx_test = train_test_split(
-    np.arange(len(df)), test_size=0.30, random_state=42, stratify=y
+    np.arange(len(df)), test_size=0.30, random_state=42, stratify=df['overall'].values
 )
 X_train, X_test = X_emb[idx_train], X_emb[idx_test]
 y_train, y_test = y[idx_train], y[idx_test]

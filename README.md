@@ -15,7 +15,7 @@ python nlp_group_project_phase_1.py
 Plots are saved automatically to `output_plots/`.
 
 ### Phase 2 — Contextual Embeddings & Probabilistic ML Models
-Uses **DistilBERT** (`distilbert-base-uncased-finetuned-sst-2-english`, 768-dim contextual embeddings — Universal Language Representation) with two probabilistic classifiers supporting `predict_proba()`:
+Uses a **3,000-review stratified subset** from the full Amazon Gift Cards dataset (`Gift_Cards.json`, 147,194 reviews) with **DistilBERT** (`distilbert-base-uncased-finetuned-sst-2-english`, 768-dim contextual embeddings — Universal Language Representation) and two probabilistic classifiers supporting `predict_proba()`:
 - **Logistic Regression** (`class_weight='balanced'`)
 - **MLP Classifier** (Softmax output + train-only minority upsampling)
 
@@ -23,10 +23,4 @@ Includes 70/30 stratified evaluation (Precision, Recall, Macro F1, Confusion Mat
 ```bash
 python nlp_group_project_phase_2.py
 ```
-*(First run caches embeddings to `distilbert_sst2_embeddings.npy`; subsequent runs finish in ~2s.)*
-
-### Imbalance / Data Augmentation Experiment (Optional)
-Compares baseline vs train-only EDA text augmentation (random word swap/drop) on the untouched 30% test split:
-```bash
-python phase_2_augmentation_experiment.py
-```
+*(First run caches embeddings to `distilbert_sst2_full3k_embeddings.npy`; subsequent runs finish in ~2s.)*
