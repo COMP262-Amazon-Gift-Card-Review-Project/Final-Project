@@ -29,3 +29,4 @@ Phase_1_Project_Report.md
 /assets
 *.npy
 
+*.joblib
