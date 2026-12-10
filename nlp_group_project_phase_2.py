@@ -275,7 +275,7 @@ for col in ORIG_COLS:
         'Missing': n_miss, 'Missing %': round(n_miss / len(df) * 100, 2), 'Unique': n_uniq
     })
 attr_df = pd.DataFrame(attr_rows)
-print("Attribute audit (3,000-review balanced subset):")
+print(f"Attribute audit ({len(df):,}-review balanced subset):")
 print(attr_df.to_string(index=False))
 attr_df.to_csv(f"{OUT_DIR}/phase2_eda_attributes.csv", index=False)
 
