@@ -11,8 +11,9 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Large archives (keep only Gift_Cards_5.json)
+# Large archives and full dataset (keep only Gift_Cards_5.json in repo)
 *.json.gz
+Gift_Cards.json
 
 # Generated plot outputs
 output_plots/
@@ -24,3 +25,7 @@ project_requirements.txt
 # Phase reports (keep markdown reports out of code repo)
 Phase_1_Project_Report.md
 *.ipynb
+
+/assets
+*.npy
+

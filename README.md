@@ -1,25 +1,31 @@
 # COMP 262 - Natural Language Processing
-## Group Project - Phase #1 (Group 5)
-Dataset: Amazon Gift Cards Review Dataset (5-core subset)
+## Group Project (Group 5) — Amazon Gift Cards Sentiment Analysis
+Dataset: Amazon Gift Cards 5-core subset (`Gift_Cards_5.json`, 2,972 reviews)
 
 ### Setup & Installation
 ```bash
-pip install pandas numpy matplotlib seaborn nltk textblob vaderSentiment scikit-learn sentence-transformers transformers torch
+pip install pandas numpy matplotlib seaborn nltk textblob vaderSentiment scikit-learn transformers torch
 ```
 
-### Execution
-Run the complete Phase 1 exploration, pre-processing, and lexicon evaluation:
+### Phase 1 — EDA & Lexicon Models (VADER vs TextBlob)
+Runs dataset exploration, text pre-processing, 1,000-review lexicon evaluation, and an interactive live demo:
 ```bash
-python nlp_group_project_phrase_1.py
+python nlp_group_project_phase_1.py
 ```
-Outputs and plots are automatically generated into `output_plots/`.
+Plots are saved automatically to `output_plots/`.
 
+### Phase 2 — Contextual Embeddings & Probabilistic ML Models
+Uses the full Amazon Gift Cards dataset (`Gift_Cards.json.gz`, 147,194 reviews; downloaded automatically on first run, not stored in git). After removing duplicates, a **balanced 3,000-review subset** (1,000 per class, sampled in proportion to star rating within each class) is built, since a natural-mix sample has only ~2% neutral reviews.
 
-## Phase #2
-Dataset: full Gift Cards file (147k reviews), balanced subset of 2,965 reviews per class.
-The file (`data_full/Gift_Cards.json.gz`, 11 MB) is not in git; the script downloads it on first run.
+- **Representation:** DistilBERT (`distilbert-base-uncased-finetuned-sst-2-english`, 768-dim mean-pooled contextual embeddings)
+- **Models (tuned with 5-fold GridSearchCV on macro-F1):** Logistic Regression and MLP Classifier (Softmax output), both with `predict_proba()`
+- 70/30 split stratified on rating; precision, recall, macro-F1, confusion matrices; results also re-weighted to the natural class mix
+- `"This product is good."` vs `"This product is not good."` probability check
+- Lexicon (VADER, TextBlob) vs ML on Phase 1's exact 1,000 lexicon test reviews (removed from ML training)
+- Review score enhancement on the 3,000-review subset, with before/after stats and plots
+- Local Hugging Face LLM (`Qwen/Qwen2.5-0.5B-Instruct`): 50-word summaries of 10 long reviews and a customer-service reply to a question review
 
 ```bash
 python nlp_group_project_phase_2.py
 ```
-Takes ~4-5 min (embeddings + local LLM). Outputs go to `output_plots/`.
+*(First run downloads the dataset and caches embeddings to `distilbert_sst2_balanced_*.npy`; later runs skip that step.)*
