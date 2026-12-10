@@ -15,14 +15,14 @@ python nlp_group_project_phase_1.py
 Plots are saved automatically to `output_plots/`.
 
 ### Phase 2 — Contextual Embeddings & Probabilistic ML Models
-Uses the full Amazon Gift Cards dataset (`Gift_Cards.json.gz`, 147,194 reviews; downloaded automatically on first run, not stored in git). After removing duplicates, a **balanced 3,000-review subset** (1,000 per class, sampled in proportion to star rating within each class) is built, since a natural-mix sample has only ~2% neutral reviews.
+Uses the full Amazon Gift Cards dataset (`Gift_Cards.json.gz`, 147,194 reviews; downloaded automatically on first run, not stored in git). After removing duplicates, the **largest balanced subset** is built: every neutral review (2,965) plus the same number of negative and positive reviews, 8,895 in total, sampled in proportion to star rating within each class, since a natural-mix sample has only ~2% neutral reviews.
 
 - **Representation:** DistilBERT (`distilbert-base-uncased-finetuned-sst-2-english`, 768-dim mean-pooled contextual embeddings)
 - **Models (tuned with 5-fold GridSearchCV on macro-F1):** Logistic Regression and MLP Classifier (Softmax output), both with `predict_proba()`
 - 70/30 split stratified on rating; precision, recall, macro-F1, confusion matrices; results also re-weighted to the natural class mix
 - `"This product is good."` vs `"This product is not good."` probability check
 - Lexicon (VADER, TextBlob) vs ML on Phase 1's exact 1,000 lexicon test reviews (removed from ML training)
-- Review score enhancement on the 3,000-review subset, with before/after stats and plots
+- Review score enhancement on the 8,895-review subset, with before/after stats and plots
 - Local Hugging Face LLM (`Qwen/Qwen2.5-0.5B-Instruct`): 50-word summaries of 10 long reviews and a customer-service reply to a question review
 
 ```bash
