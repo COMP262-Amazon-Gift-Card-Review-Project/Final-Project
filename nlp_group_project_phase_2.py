@@ -97,11 +97,11 @@ print(f"\nAfter cleaning: {len(clean):,} reviews")
 print(clean['sentiment'].value_counts().to_string())
 
 # 2c. balanced subset (11a)
-# 3000 reviews, 1000 per class
+# largest balanced subset: every neutral review, same count of neg / pos
 # sampled in proportion to star rating inside each class (1 vs 2, 4 vs 5)
 section("2c. BALANCED SUBSET")
-SUBSET_SIZE = 3000
-N_PER_CLASS = SUBSET_SIZE // len(LABELS)
+N_PER_CLASS = clean['sentiment'].value_counts().min()   # neutral is the smallest class
+SUBSET_SIZE = N_PER_CLASS * len(LABELS)
 parts = []
 for label, g in clean.groupby('sentiment'):
     parts.append(g.groupby('overall', group_keys=False)
@@ -366,7 +366,7 @@ print("Test set is ~98% positive (natural 5-core mix): macro-F1 / minority recal
 #     c_i  = vader_compound(summary_i + text_i)
 #     r'_i = clip(r_i + ALPHA * c_i, 1, 5)
 # feed r' to recommender instead of r
-# run on our 3000-review subset
+# run on the balanced subset
 section("8. RATING ENHANCEMENT  r' = clip(r + 0.5 * compound, 1, 5)")
 ALPHA = 0.5
 rec = df.copy()
